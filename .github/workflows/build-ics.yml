@@ -1,0 +1,43 @@
+name: Build Abfall-ICS
+
+on:
+  schedule:
+    - cron: "0 4 * * *"   # taeglich 04:00 UTC (~05/06 Uhr Schweiz)
+  workflow_dispatch:       # manueller Start ueber den Actions-Tab
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: ICS generieren
+        env:
+          WASTE_DISTRICT: "492"   # 492 = West, 491 = Ost
+          KEHRICHT_WEEKS: "12"
+        run: python generate_ics.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
