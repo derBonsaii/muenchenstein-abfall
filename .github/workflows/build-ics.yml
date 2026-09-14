@@ -23,10 +23,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - name: ICS generieren
+      # Versuch, den Feed frisch zu generieren. GitHub-Runner (US/Azure) kommen
+      # oft NICHT auf muenchenstein.ch (Geo-/Rechenzentrums-Block) -> dann bleibt
+      # die zuletzt eingecheckte public/muenchenstein.ics erhalten und wird
+      # ausgeliefert. Deshalb continue-on-error.
+      - name: ICS generieren (best effort)
+        continue-on-error: true
         env:
           WASTE_DISTRICT: "492"   # 492 = West, 491 = Ost
-          KEHRICHT_WEEKS: "12"
+          KEHRICHT_WEEKS: "60"
         run: python generate_ics.py
       - uses: actions/upload-pages-artifact@v3
         with:
