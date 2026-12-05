@@ -33,9 +33,33 @@ jobs:
           WASTE_DISTRICT: "492"   # 492 = West, 491 = Ost
           KEHRICHT_WEEKS: "60"
         run: python generate_ics.py
+      # Optional: Abfall + privater Haushaltskalender in EINER ICS (fuer Dakboard).
+      # Laeuft nur, wenn BEIDE Secrets gesetzt sind; ohne sie aendert sich nichts.
+      #   HOUSEHOLD_ICS_URL    oeffentlicher iCloud-Freigabelink (webcal://...)
+      #   COMBINED_FEED_TOKEN  langer Zufallswert, wird zum Dateinamen
+      #                        public/<token>.ics (nicht im Repo, nicht verlinkt)
+      - name: Kombinierte ICS erzeugen (optional)
+        env:
+          EXTRA_ICS_URL: ${{ secrets.HOUSEHOLD_ICS_URL }}
+          COMBINED_FEED_TOKEN: ${{ secrets.COMBINED_FEED_TOKEN }}
+        run: |
+          if [ -z "$EXTRA_ICS_URL" ] || [ -z "$COMBINED_FEED_TOKEN" ]; then
+            echo "Kombinierter Feed nicht konfiguriert – uebersprungen."
+            exit 0
+          fi
+          case "$COMBINED_FEED_TOKEN" in
+            *[!A-Za-z0-9_-]*) echo "COMBINED_FEED_TOKEN darf nur A-Z a-z 0-9 _ - enthalten"; exit 1;;
+          esac
+          if [ ${#COMBINED_FEED_TOKEN} -lt 32 ]; then
+            echo "COMBINED_FEED_TOKEN zu kurz (mind. 32 Zeichen)"; exit 1
+          fi
+          # https-Variante der URL ebenfalls maskieren (Secret-Maskierung greift nur exakt)
+          echo "::add-mask::${EXTRA_ICS_URL/#webcal:/https:}"
+          COMBINED_OUT="public/${COMBINED_FEED_TOKEN}.ics" python generate_ics.py --combine
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
+          retention-days: 1
 
   deploy:
     needs: build

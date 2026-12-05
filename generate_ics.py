@@ -8,6 +8,15 @@ Konfiguration ueber Umgebungsvariablen:
   WASTE_DISTRICT   Abfuhrkreis-ID: "492" = West (Default), "491" = Ost
   KEHRICHT_WEEKS   Anzahl Wochen, fuer die Kehricht-Termine erzeugt werden (Default 12)
   ICS_OUT          Ausgabepfad der .ics-Datei (Default public/muenchenstein.ics)
+
+Optional: Zusammenfuehren mit einem externen Kalender (z. B. iCloud-Haushaltskalender)
+  python generate_ics.py --combine
+liest die vorhandene Abfall-ICS (ICS_OUT), holt den externen Feed und schreibt eine
+kombinierte ICS. Es wird NICHT gescrapt, das funktioniert also auch auf GitHub-Runnern.
+  EXTRA_ICS_URL    URL des externen Feeds (webcal:// oder https://). Privat halten,
+                   nur als Secret/Umgebungsvariable setzen, nie ins Repo schreiben.
+  COMBINED_OUT     Ausgabepfad der kombinierten ICS (Pflicht bei --combine)
+  COMBINED_NAME    Kalendername der kombinierten ICS (Default "Abfuhr & Haushalt")
 """
 import html
 import json
@@ -150,7 +159,124 @@ code{{background:#f2f2f2;padding:.1rem .3rem;border-radius:4px}}</style>
         f.write(doc)
 
 
+def _unfold(text):
+    """Logische Zeilen einer ICS (RFC 5545 Line-Unfolding)."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n[ \t]", "", text).split("\n")
+
+
+def _components(text, name):
+    """Alle Bloecke BEGIN:name ... END:name als Listen logischer Zeilen."""
+    blocks, cur, depth = [], None, 0
+    for line in _unfold(text):
+        if cur is None:
+            if line.strip().upper() == "BEGIN:" + name:
+                cur, depth = [line], 1
+            continue
+        cur.append(line)
+        up = line.strip().upper()
+        if up == "BEGIN:" + name:
+            depth += 1
+        elif up == "END:" + name:
+            depth -= 1
+            if depth == 0:
+                blocks.append(cur)
+                cur = None
+    return blocks
+
+
+def _fold(line):
+    """Zeile auf max. 75 Oktette falten (RFC 5545), ohne UTF-8-Zeichen zu zerteilen."""
+    out, buf, size = [], "", 0
+    for ch in line:
+        n = len(ch.encode("utf-8"))
+        if size + n > (75 if not out else 74):
+            out.append(buf)
+            buf, size = "", 0
+        buf += ch
+        size += n
+    out.append(buf)
+    return "\r\n ".join(out)
+
+
+def fetch_extra_ics(url):
+    """Externen Feed laden. Die URL wird nie ausgegeben (auch nicht in Fehlern)."""
+    if url.lower().startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    try:
+        r = requests.get(url, timeout=30, headers={"User-Agent": "abfall-ics/1.0"})
+        r.raise_for_status()
+    except requests.RequestException as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        raise RuntimeError(
+            "Externer Kalender nicht abrufbar ({})".format(status or type(e).__name__)
+        ) from None
+    # ICS ist laut RFC 5545 UTF-8; requests raet bei text/* ohne charset Latin-1.
+    text = r.content.decode("utf-8", errors="replace")
+    if "BEGIN:VCALENDAR" not in text:
+        raise RuntimeError("Externer Kalender liefert keine ICS-Daten")
+    return text
+
+
+def combine_ics(base_text, extra_texts, cal_name):
+    """Abfall-ICS + externe Feeds zu einer ICS zusammenfuehren.
+
+    Uebernimmt VTIMEZONE (dedupliziert nach TZID) und VEVENT unveraendert, damit
+    Wiederholungen (RRULE/EXDATE/RECURRENCE-ID) und Zeitzonen erhalten bleiben.
+    """
+    tz_seen, tzs, events = set(), [], []
+    for text in [base_text] + list(extra_texts):
+        for tz in _components(text, "VTIMEZONE"):
+            tzid = next((l.split(":", 1)[1] for l in tz if l.upper().startswith("TZID")), None)
+            if tzid and tzid in tz_seen:
+                continue
+            tz_seen.add(tzid)
+            tzs.append(tz)
+        events += _components(text, "VEVENT")
+    out = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//muenchenstein-abfall//abfall-ics-combined//DE",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "X-WR-CALNAME:{}".format(_esc(cal_name)),
+        "X-WR-TIMEZONE:Europe/Zurich",
+    ]
+    for block in tzs + events:
+        out += block
+    out.append("END:VCALENDAR")
+    return "\r\n".join(_fold(l) for l in out) + "\r\n", len(events)
+
+
+def combine_main():
+    extra_url = os.environ.get("EXTRA_ICS_URL", "").strip()
+    combined_out = os.environ.get("COMBINED_OUT", "").strip()
+    cal_name = os.environ.get("COMBINED_NAME", "Abfuhr & Haushalt")
+    if not combined_out:
+        sys.exit("COMBINED_OUT nicht gesetzt")
+    with open(OUT_PATH, encoding="utf-8") as f:
+        base = f.read()
+    extras = []
+    if extra_url:
+        try:
+            extras.append(fetch_extra_ics(extra_url))
+        except RuntimeError as e:
+            # Lieber nur Abfalltermine ausliefern als gar keinen Feed.
+            print("WARN: {} – kombinierte ICS enthaelt nur Abfalltermine".format(e),
+                  file=sys.stderr)
+    else:
+        print("WARN: EXTRA_ICS_URL nicht gesetzt – nur Abfalltermine", file=sys.stderr)
+    text, n = combine_ics(base, extras, cal_name)
+    os.makedirs(os.path.dirname(combined_out) or ".", exist_ok=True)
+    with open(combined_out, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    print("Kombinierte ICS geschrieben: {} Termine".format(n))
+
+
 def main():
+    if "--combine" in sys.argv[1:]:
+        combine_main()
+        return
     rows = fetch_rows()
     events = collection_events(rows) + kehricht_events()
     if not events:
