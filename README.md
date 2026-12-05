@@ -45,6 +45,37 @@ das mal von GitHub aus, super; sonst bleibt die eingecheckte Datei erhalten.
 Dakboard → einen **Calendar**-Block bearbeiten → **Add Calendar / Source** →
 Typ **iCal / ICS URL** → obige `...muenchenstein.ics`-URL einfügen → speichern.
 
+## Optional: Abfall + Haushaltskalender in einem Feed
+
+Damit Dakboard nur **einen** Kalender-Slot braucht, kann der Workflow die
+Abfalltermine mit einem externen ICS-Feed (z. B. iCloud-Haushaltskalender)
+zusammenführen. Ohne Konfiguration passiert nichts – der Abfall-Feed bleibt wie er ist.
+
+**Datenschutz:** Dieses Repo und GitHub Pages sind öffentlich. Der kombinierte Feed
+enthält private Termine und wird daher nur unter einem **zufälligen, nicht verlinkten
+Dateinamen** ausgeliefert (Sicherheit durch Geheimhaltung der URL, wie beim iCloud-
+Freigabelink selbst). Wer die URL kennt, sieht die Termine. Zusätzlich ist das
+Pages-Build-Artefakt eines öffentlichen Repos für angemeldete GitHub-Nutzer
+herunterladbar; die Aufbewahrung ist deshalb auf 1 Tag gesetzt.
+
+Einrichtung (Settings → Secrets and variables → Actions → New repository secret):
+
+1. `HOUSEHOLD_ICS_URL` = iCloud-Freigabelink des Haushaltskalenders
+   (Kalender-App → Kalender teilen → „Öffentlicher Kalender“ → Link kopieren, `webcal://…`).
+2. `COMBINED_FEED_TOKEN` = langer Zufallswert (mind. 32 Zeichen, nur `A-Z a-z 0-9 _ -`),
+   z. B. `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+3. Workflow einmal manuell starten. Feed-URL für Dakboard:
+   `https://derbonsaii.github.io/muenchenstein-abfall/<COMBINED_FEED_TOKEN>.ics`
+
+Die URL und der Token gehören **nie** ins Repo, in Issues oder Commit-Messages.
+Lokal testen (Ausgabe außerhalb von `public/`, damit nichts versehentlich eingecheckt wird):
+
+```bash
+EXTRA_ICS_URL='webcal://…' COMBINED_OUT=/tmp/kombiniert.ics python generate_ics.py --combine
+```
+
+Fällt der externe Feed aus, enthält die kombinierte ICS nur die Abfalltermine.
+
 ## Abfuhrkreis wechseln (West ↔ Ost)
 
 In `.github/workflows/build-ics.yml` die Env-Variable anpassen:
